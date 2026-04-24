@@ -4,7 +4,6 @@ struct Message: Identifiable {
     let id = UUID()
     let role: String
     var content: String
-    var isViolation: Bool = false
 }
 
 struct ContentView: View {
@@ -36,8 +35,7 @@ struct ContentView: View {
                         }
                         .padding()
                     }
-                    // 修复后的 onChange 写法 (兼容 iOS 17+)
-                    .onChange(of: messages.count) { oldValue, newValue in
+                    .onChange(of: messages.count) { _, _ in
                         withAnimation {
                             proxy.scrollTo(messages.last?.id)
                         }
@@ -45,20 +43,20 @@ struct ContentView: View {
                 }
                 
                 HStack {
-                    TextField("输入要检测的消息...", text: $inputText)
+                    TextField("输入消息...", text: $inputText)
                         .padding(10)
                         .background(Color(.systemGray6))
                         .cornerRadius(10)
                         .disabled(llm.isGenerating)
 
                     Button(action: {
-                        Task { await performAuditAndSend() }
+                        Task { await sendMessage() }
                     }) {
                         if llm.isGenerating {
                             ProgressView()
                                 .padding(.horizontal, 10)
                         } else {
-                            Text("发送审核")
+                            Text("发送")
                                 .fontWeight(.bold)
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 15)
@@ -67,39 +65,31 @@ struct ContentView: View {
                                 .cornerRadius(10)
                         }
                     }
-                    .disabled(inputText.isEmpty || llm.isGenerating)
+                    .disabled(inputText.isEmpty || llm.isGenerating || !llm.isLoaded)
                 }
-
                 .padding()
             }
-            .navigationTitle("AI 内容审核")
+            .navigationTitle("MLX Qwen 助手")
             .task {
                 await llm.loadModel()
             }
         }
     }
     
-    // 集成了审核逻辑的发送函数
-    func performAuditAndSend() async {
+    func sendMessage() async {
         guard !inputText.isEmpty else { return }
         
-        let textToCheck = inputText
+        let userText = inputText
         inputText = ""
         
-        // 1. 先展示用户发送的消息
-        let userMsg = Message(role: "user", content: textToCheck)
-        messages.append(userMsg)
+        // 1. 展示用户消息
+        messages.append(Message(role: "user", content: userText))
         
-        // 2. 调用 AI 进行违规检测
-        let result = await llm.checkViolation(text: textToCheck)
+        // 2. 获取 AI 响应
+        let response = await llm.generateResponse(text: userText)
         
-        // 3. 展示审核结果
-        var responseMsg = Message(
-            role: "assistant", 
-            content: result.is_violation ? "【违规拦截】\n原因：\(result.reason)\n分类：\(result.category)" : "【审核通过】消息内容安全。",
-            isViolation: result.is_violation
-        )
-        messages.append(responseMsg)
+        // 3. 展示 AI 消息
+        messages.append(Message(role: "assistant", content: response))
     }
 }
 
@@ -113,17 +103,12 @@ struct MessageBubble: View {
             VStack(alignment: message.role == "user" ? .trailing : .leading) {
                 Text(message.content)
                     .padding()
-                    .background(bubbleColor)
+                    .background(message.role == "user" ? Color.blue : Color(.systemGray5))
                     .foregroundColor(message.role == "user" ? .white : .primary)
                     .cornerRadius(15)
             }
             
             if message.role == "assistant" { Spacer() }
         }
-    }
-    
-    private var bubbleColor: Color {
-        if message.role == "user" { return .blue }
-        return message.isViolation ? Color.red.opacity(0.2) : Color(.systemGray5)
     }
 }
